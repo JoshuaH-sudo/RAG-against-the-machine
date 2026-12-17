@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from fire import Fire
 from pydantic import ValidationError
@@ -254,10 +254,9 @@ class RagCli:
             question, AnsweredQuestion
         ):
             return question
-        answered_question = cast(AnsweredQuestion, question)
         return UnansweredQuestion(
-            question_id=answered_question.question_id,
-            question=answered_question.question,
+            question_id=question.question_id,
+            question=question.question,
         )
 
 
