@@ -4,12 +4,12 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from src.indexing import build_index, search_index
+from src.indexing import _tokenize, build_index, search_index
 from src.models import IndexedChunk, PersistedIndex
 
 
 class IndexingTests(unittest.TestCase):
-    """Validate the TF-IDF lexical retriever."""
+    """Validate the BM25 lexical retriever."""
 
     def test_build_index_persists_bounded_chunks_and_statistics(self) -> None:
         """Indexing should persist exact paths, offsets, tokens, and frequencies."""
@@ -58,7 +58,7 @@ class IndexingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_index(root, root / "processed", 0, root)
 
-    def test_tfidf_ranks_matching_chunk_first(self) -> None:
+    def test_bm25_ranks_matching_chunk_first(self) -> None:
         """A distinctive query term should rank its matching chunk first."""
 
         index = PersistedIndex(
@@ -146,6 +146,46 @@ class IndexingTests(unittest.TestCase):
             [(source.file_path, source.first_character_index) for source in results],
             [("a-first.py", 0), ("a-first.py", 20)],
         )
+
+    def test_tokenize_keeps_identifiers_and_adds_subwords(self) -> None:
+        """snake_case and CamelCase identifiers should also yield their parts."""
+
+        tokens = _tokenize("fused_batched_moe AutoTokenizer plain")
+
+        for expected in (
+            "fused_batched_moe",
+            "fused",
+            "batched",
+            "moe",
+            "autotokenizer",
+            "auto",
+            "tokenizer",
+            "plain",
+        ):
+            self.assertIn(expected, tokens)
+        self.assertEqual(tokens.count("plain"), 1)
+
+    def test_file_path_words_make_a_chunk_retrievable(self) -> None:
+        """A query naming the module should find it even if the body does not."""
+
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            raw_directory = root / "data" / "raw"
+            (raw_directory / "layers").mkdir(parents=True)
+            (raw_directory / "layers" / "fused_batched_moe.py").write_text(
+                "def run():\n    return 1\n",
+                encoding="utf-8",
+            )
+            (raw_directory / "other.py").write_text(
+                "def helper():\n    return 2\n",
+                encoding="utf-8",
+            )
+
+            index = build_index(raw_directory, root / "processed", 2000, root)
+            results = search_index(index, "fused batched MoE layer", k=1)
+
+            self.assertEqual(results[0].file_path, "data/raw/layers/fused_batched_moe.py")
+            self.assertGreater(index.average_chunk_length, 0)
 
 
 if __name__ == "__main__":

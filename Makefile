@@ -9,7 +9,7 @@ run:
 	$(PYTHON) --help
 
 debug:
-	uv run python -m pdb src/__main__.py -- --help
+	uv run python -m pdb -m src --help
 
 clean:
 	find . -type d \( -name '__pycache__' -o -name '.mypy_cache' -o -name '.pytest_cache' \) -prune -exec rm -rf {} +

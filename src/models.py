@@ -80,6 +80,7 @@ class IndexedChunk(BaseModel):
     last_character_index: int
     text: str
     token_counts: dict[str, int]
+    token_total: int = Field(default=0, ge=0)
 
 
 class PersistedIndex(BaseModel):
@@ -87,6 +88,7 @@ class PersistedIndex(BaseModel):
 
     max_chunk_size: int = Field(gt=0)
     chunk_count: int = Field(ge=0)
+    average_chunk_length: float = Field(default=0.0, ge=0.0)
     document_frequencies: dict[str, int]
     chunks: list[IndexedChunk]
 

@@ -1,13 +1,13 @@
-"""Python Fire CLI for the project scaffold."""
+"""Python Fire command-line interface for the RAG pipeline."""
 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 from fire import Fire
-from pydantic import ValidationError
 from tqdm import tqdm
 
 from .evaluation import compute_recall_at_k
@@ -19,15 +19,24 @@ from .models import (
     JsonMessage,
     MinimalAnswer,
     MinimalSearchResults,
+    PersistedIndex,
     RagDataset,
     StudentSearchResults,
     StudentSearchResultsAndAnswer,
     UnansweredQuestion,
 )
 
+# Fire turns command-line values into Python objects, so a value may be a str,
+# bool, float, list... whatever the signature says. Every command therefore
+# validates its numeric options and converts text/path options with str().
+# Reading or writing files can fail with OSError (missing file, directory
+# instead of file, permission denied) or ValueError (malformed JSON, pydantic
+# ValidationError, bad encoding); both are reported instead of raised.
+FILE_ERRORS = (OSError, ValueError)
+
 
 class RagCli:
-    """Command line interface for the RAG scaffold."""
+    """Command line interface for the RAG pipeline."""
 
     def index(
         self,
@@ -37,17 +46,22 @@ class RagCli:
     ) -> str:
         """Index the corpus and persist the lexical search data."""
 
+        error = _check_int(max_chunk_size, "max_chunk_size", minimum=1, maximum=2000)
+        if error:
+            return _emit_message("error", error)
         repository_root = Path.cwd()
-        raw_path = repository_root / raw_directory
-        output_path = repository_root / output_directory
+        raw_path = _resolve(raw_directory)
+        output_path = _resolve(output_directory)
+        if not raw_path.is_dir():
+            return _emit_message("error", f"Raw directory not found: {raw_path}")
 
-        if max_chunk_size <= 0:
-            return self._emit_message("error", "max_chunk_size must be greater than zero")
-        if not raw_path.exists():
-            return self._emit_message("error", f"Missing raw directory: {raw_path}")
-
-        persisted_index = build_index(raw_path, output_path, max_chunk_size, repository_root)
-        return self._emit_message(
+        try:
+            persisted_index = build_index(
+                raw_path, output_path, int(max_chunk_size), repository_root
+            )
+        except FILE_ERRORS as file_error:
+            return _emit_message("error", f"Indexing failed: {file_error}")
+        return _emit_message(
             "ok",
             f"Indexed {persisted_index.chunk_count} chunks into {output_path.as_posix()}",
             {
@@ -64,8 +78,15 @@ class RagCli:
     ) -> str:
         """Search the index for a single query."""
 
-        question = UnansweredQuestion(question=query)
-        return self._single_search(question, k, Path.cwd() / index_directory)
+        error = _check_int(k, "k", minimum=0)
+        if error:
+            return _emit_message("error", error)
+        index = _load_index_or_none(index_directory)
+        if index is None:
+            return _missing_index_message(index_directory)
+        question = UnansweredQuestion(question=_as_text(query))
+        payload = _search_question(question, int(k), index)
+        return json.dumps(payload.model_dump(), indent=2)
 
     def search_dataset(
         self,
@@ -76,24 +97,29 @@ class RagCli:
     ) -> str:
         """Search an entire dataset and save StudentSearchResults JSON."""
 
-        if k < 0:
-            return self._emit_message("error", "k must be zero or greater")
+        error = _check_int(k, "k", minimum=0)
+        if error:
+            return _emit_message("error", error)
         try:
-            dataset = self._load_dataset(Path.cwd() / dataset_path)
-        except (FileNotFoundError, json.JSONDecodeError, ValidationError) as error:
-            return self._emit_message("error", f"Failed to load dataset: {error}")
+            dataset = RagDataset.model_validate(load_json(_resolve(dataset_path)))
+        except FILE_ERRORS as file_error:
+            return _emit_message("error", f"Failed to load dataset: {file_error}")
+        index = _load_index_or_none(index_directory)
+        if index is None:
+            return _missing_index_message(index_directory)
 
-        index_path = Path.cwd() / index_directory
-        search_results: list[MinimalSearchResults] = []
-        for item in tqdm(dataset.rag_questions, desc="Searching", unit="question"):
-            question = self._to_unanswered_question(item)
-            payload = self._single_search_payload(question, k, index_path)
-            search_results.append(payload)
+        search_results = [
+            _search_question(_to_unanswered_question(item), int(k), index)
+            for item in tqdm(dataset.rag_questions, desc="Searching", unit="question")
+        ]
 
-        student_results = StudentSearchResults(search_results=search_results, k=k)
-        destination = Path.cwd() / save_directory / Path(dataset_path).name
-        save_json(destination, student_results.model_dump())
-        return self._emit_message(
+        student_results = StudentSearchResults(search_results=search_results, k=int(k))
+        destination = _resolve(save_directory) / Path(str(dataset_path)).name
+        try:
+            save_json(destination, student_results.model_dump())
+        except FILE_ERRORS as file_error:
+            return _emit_message("error", f"Failed to save results: {file_error}")
+        return _emit_message(
             "ok",
             f"Saved student_search_results to {destination.as_posix()}",
             {"question_count": len(search_results), "k": k},
@@ -107,12 +133,14 @@ class RagCli:
     ) -> str:
         """Answer a single query using retrieved context."""
 
-        question = UnansweredQuestion(question=query)
-        search_payload = self._single_search_payload(question, k, Path.cwd() / index_directory)
-        try:
-            index = load_index(Path.cwd() / index_directory)
-        except (FileNotFoundError, OSError, ValidationError):
-            index = None
+        error = _check_int(k, "k", minimum=0)
+        if error:
+            return _emit_message("error", error)
+        index = _load_index_or_none(index_directory)
+        if index is None:
+            return _missing_index_message(index_directory)
+        question = UnansweredQuestion(question=_as_text(query))
+        search_payload = _search_question(question, int(k), index)
         answer = generate_answer(
             search_payload.question,
             search_payload.retrieved_sources,
@@ -129,19 +157,17 @@ class RagCli:
     ) -> str:
         """Generate grounded answers from saved search results."""
 
-        source_path = Path.cwd() / student_search_results_path
+        source_path = _resolve(student_search_results_path)
         try:
             payload = StudentSearchResults.model_validate(load_json(source_path))
-        except (FileNotFoundError, json.JSONDecodeError, ValidationError) as error:
-            return self._emit_message(
+        except FILE_ERRORS as file_error:
+            return _emit_message(
                 "error",
-                f"Failed to load student search results: {error}",
+                f"Failed to load student search results: {file_error}",
             )
-
-        try:
-            index = load_index(Path.cwd() / index_directory)
-        except (FileNotFoundError, OSError, ValidationError):
-            index = None
+        index = _load_index_or_none(index_directory)
+        if index is None:
+            return _missing_index_message(index_directory)
 
         answers: list[MinimalAnswer] = []
         for item in tqdm(payload.search_results, desc="Answering", unit="question"):
@@ -149,9 +175,12 @@ class RagCli:
             answers.append(MinimalAnswer(**item.model_dump(), answer=answer))
 
         result = StudentSearchResultsAndAnswer(search_results=answers, k=payload.k)
-        destination = Path.cwd() / save_directory / source_path.name
-        save_json(destination, result.model_dump())
-        return self._emit_message(
+        destination = _resolve(save_directory) / source_path.name
+        try:
+            save_json(destination, result.model_dump())
+        except FILE_ERRORS as file_error:
+            return _emit_message("error", f"Failed to save answers: {file_error}")
+        return _emit_message(
             "ok",
             f"Saved student_search_results_and_answer to {destination.as_posix()}",
             {"question_count": len(answers), "k": payload.k},
@@ -166,15 +195,20 @@ class RagCli:
 
         try:
             student_results = StudentSearchResults.model_validate(
-                load_json(Path.cwd() / student_search_results_path)
+                load_json(_resolve(student_search_results_path))
             )
-            dataset = self._load_dataset(Path.cwd() / dataset_path)
-        except (FileNotFoundError, json.JSONDecodeError, ValidationError) as error:
-            return self._emit_message("error", f"Failed to load evaluation inputs: {error}")
+            dataset = RagDataset.model_validate(load_json(_resolve(dataset_path)))
+        except FILE_ERRORS as file_error:
+            return _emit_message("error", f"Failed to load evaluation inputs: {file_error}")
 
         answered_questions = [
             item for item in dataset.rag_questions if isinstance(item, AnsweredQuestion)
         ]
+        if not answered_questions:
+            return _emit_message(
+                "error",
+                "The dataset has no answered questions with sources to evaluate against",
+            )
         recall_summary = {
             f"recall@{value}": round(
                 compute_recall_at_k(student_results, answered_questions, value),
@@ -182,82 +216,95 @@ class RagCli:
             )
             for value in _metric_points(student_results.k)
         }
-        return self._emit_message(
+        return _emit_message(
             "ok",
             "Evaluation complete",
             {"question_count": len(answered_questions), **recall_summary},
         )
 
-    def _single_search(self, question: UnansweredQuestion, k: int, index_path: Path) -> str:
-        """Run a single search and return a JSON string."""
 
-        payload = self._single_search_payload(question, k, index_path)
-        return json.dumps(payload.model_dump(), indent=2)
+def _check_int(
+    value: Any,
+    name: str,
+    minimum: int,
+    maximum: int | None = None,
+) -> str | None:
+    """Return an error message if value is not an integer within bounds."""
 
-    def _single_search_payload(
-        self,
-        question: UnansweredQuestion,
-        k: int,
-        index_path: Path,
-    ) -> MinimalSearchResults:
-        """Run a single search and return the model payload."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return f"{name} must be an integer, got {value!r}"
+    if value < minimum:
+        return f"{name} must be at least {minimum}, got {value}"
+    if maximum is not None and value > maximum:
+        return f"{name} must be at most {maximum}, got {value}"
+    return None
 
-        if k < 0:
-            return MinimalSearchResults(
-                question_id=question.question_id,
-                question=question.question,
-                retrieved_sources=[],
-            )
-        if not question.question.strip() or k == 0:
-            return MinimalSearchResults(
-                question_id=question.question_id,
-                question=question.question,
-                retrieved_sources=[],
-            )
-        try:
-            index = load_index(index_path)
-        except (FileNotFoundError, OSError, ValidationError):
-            return MinimalSearchResults(
-                question_id=question.question_id,
-                question=question.question,
-                retrieved_sources=[],
-            )
-        return MinimalSearchResults(
-            question_id=question.question_id,
-            question=question.question,
-            retrieved_sources=search_index(index, question.question, k),
-        )
 
-    def _load_dataset(self, dataset_path: Path) -> RagDataset:
-        """Load and validate a dataset file."""
+def _as_text(value: Any) -> str:
+    """Convert a Fire-parsed value (which may not be a str) into text."""
 
-        return RagDataset.model_validate(load_json(dataset_path))
+    return "" if value is None else str(value)
 
-    def _emit_message(
-        self,
-        status: str,
-        message: str,
-        details: dict[str, Any] | None = None,
-    ) -> str:
-        """Serialize a status message as JSON."""
 
-        payload = JsonMessage(status=status, message=message, details=details or {})
-        return payload.model_dump_json(indent=2)
+def _resolve(path_value: Any) -> Path:
+    """Resolve a CLI path argument against the current working directory."""
 
-    def _to_unanswered_question(
-        self,
-        question: AnsweredQuestion | UnansweredQuestion,
-    ) -> UnansweredQuestion:
-        """Convert answered questions to unanswered ones for retrieval."""
+    return Path.cwd() / _as_text(path_value)
 
-        if isinstance(question, UnansweredQuestion) and not isinstance(
-            question, AnsweredQuestion
-        ):
-            return question
-        return UnansweredQuestion(
-            question_id=question.question_id,
-            question=question.question,
-        )
+
+def _load_index_or_none(index_directory: Any) -> PersistedIndex | None:
+    """Load the persisted index once, or return None if it is unusable."""
+
+    try:
+        return load_index(_resolve(index_directory))
+    except FILE_ERRORS:
+        return None
+
+
+def _missing_index_message(index_directory: Any) -> str:
+    """Explain that the index is missing or unreadable."""
+
+    return _emit_message(
+        "error",
+        f"No usable index in {_resolve(index_directory)}. "
+        "Run `uv run python -m src index` first.",
+    )
+
+
+def _search_question(
+    question: UnansweredQuestion,
+    k: int,
+    index: PersistedIndex,
+) -> MinimalSearchResults:
+    """Run one search against an already loaded index."""
+
+    return MinimalSearchResults(
+        question_id=question.question_id,
+        question=question.question,
+        retrieved_sources=search_index(index, question.question, k),
+    )
+
+
+def _to_unanswered_question(
+    question: AnsweredQuestion | UnansweredQuestion,
+) -> UnansweredQuestion:
+    """Drop the answer and sources so retrieval only sees the question."""
+
+    return UnansweredQuestion(
+        question_id=question.question_id,
+        question=question.question,
+    )
+
+
+def _emit_message(
+    status: str,
+    message: str,
+    details: dict[str, Any] | None = None,
+) -> str:
+    """Serialize a status message as JSON."""
+
+    payload = JsonMessage(status=status, message=message, details=details or {})
+    return payload.model_dump_json(indent=2)
 
 
 def _metric_points(k: int) -> list[int]:
@@ -268,6 +315,16 @@ def _metric_points(k: int) -> list[int]:
 
 
 def main() -> None:
-    """Run the Fire CLI."""
+    """Run the Fire CLI, turning any unexpected error into a clean message."""
 
-    Fire(RagCli)
+    try:
+        Fire(RagCli)
+    except KeyboardInterrupt:
+        print(_emit_message("error", "Interrupted by user"), file=sys.stderr)
+        sys.exit(130)
+    except Exception as error:  # last-resort guard: never show a traceback
+        print(
+            _emit_message("error", f"Unexpected error: {type(error).__name__}: {error}"),
+            file=sys.stderr,
+        )
+        sys.exit(1)
