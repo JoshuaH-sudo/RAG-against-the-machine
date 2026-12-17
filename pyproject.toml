@@ -25,6 +25,11 @@ warn_unused_ignores = true
 ignore_missing_imports = true
 disallow_untyped_defs = true
 check_untyped_defs = true
+exclude = ["^\\.venv/", "^data/raw/"]
+
+[[tool.mypy.overrides]]
+module = ["numpy.*", "torch.*", "transformers.*"]
+follow_imports = "skip"
 
 [tool.flake8]
 max-line-length = 88
