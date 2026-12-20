@@ -14,3 +14,4 @@ data/output/**/*.json
 vllm-*
 eval
 moulinette.zip
+moulinette/
