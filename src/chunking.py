@@ -86,9 +86,6 @@ def _chunk_text(content: str, max_chunk_size: int) -> list[TextChunk]:
                 if candidate > start:
                     boundary = candidate + cut
                     break
-        # No good split point found: just cut at the limit.
-        if boundary <= start:
-            boundary = stop
         chunks.append(TextChunk(start=start, end=boundary, text=content[start:boundary]))
         # The next piece starts where this one ended.
         start = boundary
