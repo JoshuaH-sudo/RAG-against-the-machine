@@ -5,7 +5,7 @@
 ## Description
 This repository implements the 42 Berlin **RAG against the machine** subject: a Retrieval-Augmented Generation system that answers questions about the vLLM codebase. It indexes the repository, retrieves the most relevant source snippets for a question with BM25, and generates a grounded answer from those snippets with the local `Qwen/Qwen3-0.6B` model.
 
-The project includes the mandatory repository layout, pydantic data models, a Python Fire CLI, BM25 lexical indexing and retrieval, lazy local Qwen answer generation, and a local recall@k evaluator that matches the official moulinette.
+The project includes the mandatory repository layout, pydantic data models, a Python Fire CLI, BM25 lexical indexing and retrieval, local Qwen answer generation, and a local recall@k evaluator that matches the official moulinette.
 
 ## Instructions
 ### Prerequisites
@@ -45,7 +45,7 @@ make clean
 The project follows the mandatory pipeline split:
 1. **Indexing** (`src/indexing.py`) reads text-like files from `data/raw/`, chunks them, tokenizes them, and writes a search index to `data/processed/`.
 2. **Retrieval** (`src/indexing.py`) loads the search index once per command and ranks chunks with BM25.
-3. **Answer generation** (`src/generation.py`) reconstructs retrieved chunks into a bounded prompt and lazily loads `Qwen/Qwen3-0.6B` through Transformers when the answer commands are used. If model dependencies or weights are unavailable, it returns an explicit grounded-generation error instead of inventing an answer.
+3. **Answer generation** (`src/generation.py`) reconstructs retrieved chunks into a bounded prompt and loads `Qwen/Qwen3-0.6B` through Transformers the first time an answer is needed, then reuses it. If the model weights are unavailable, it returns an explicit grounded-generation error instead of inventing an answer.
 4. **Evaluation** (`src/evaluation.py`) computes recall@k with the same same-file plus overlapping-span rule described in the subject.
 5. **CLI orchestration** (`src/cli.py`) exposes all required subject commands through Python Fire.
 
@@ -78,9 +78,9 @@ Measured on the public datasets with the official moulinette (`--k 10 --max_cont
 
 | Step | Measured | Limit |
 |---|---|---|
-| Indexing the whole corpus (18,125 chunks) | ~2 s | 5 min |
-| `search_dataset`, docs (100 questions) | ~5.7 s | 90 s for 200 |
-| `search_dataset`, code (99 questions) | ~5.3 s | 90 s for 200 |
+| Indexing the whole corpus (18,125 chunks) | ~4 s | 5 min |
+| `search_dataset`, docs (100 questions) | ~8 s | 90 s for 200 |
+| `search_dataset`, code (99 questions) | ~8 s | 90 s for 200 |
 
 **Effect of the retrieval changes**
 
@@ -98,11 +98,11 @@ The gain on code questions comes mostly from the path tokens and identifier spli
 - **pydantic** defines the required exchange formats to keep file I/O and CLI payloads validated.
 - **Python Fire** provides the mandatory CLI surface with minimal boilerplate.
 - **tqdm** is used in dataset and indexing loops so long-running commands show progress.
-- Answer generation loads Qwen lazily so indexing and retrieval stay lightweight; unavailable model dependencies produce an explicit error in the answer field rather than an invented answer.
+- The Qwen model is loaded only the first time an answer is needed, so indexing and retrieval never load the weights; an unloadable model produces an explicit error in the answer field rather than an invented answer.
 
 ## Challenges faced
 - **Low recall on code questions (22.2% recall@5).** Comparing expected and retrieved sources showed that 70 of the 99 expected code files were not even in the top 5. Questions named modules ("fused batched MoE layer", "triton_flash_attention module") whose names appear in the file path or as `snake_case` identifiers, which the first tokenizer kept as single tokens and never matched. Adding file path tokens and splitting identifiers into parts, together with switching to BM25, raised code recall@5 to 82.8%.
-- **Slow dataset search.** The first version reloaded and revalidated the whole index for every question (~25 s per 100 questions). Loading it once per command brought this down to ~5.5 s.
+- **Slow dataset search.** The first version reloaded and revalidated the whole index for every question (~25 s per 100 questions). Loading it once per command brought this down to ~5.5 s (~8 s now that every command also imports torch and Transformers at startup).
 - **CLI robustness.** Python Fire passes values through as whatever type they parse to, so `--k=abc` reached the code as a string and crashed. Every numeric option is now validated, all file reads and writes report errors instead of raising, and `main()` has a last-resort handler so a traceback is never shown.
 - **Linting the corpus.** Once vLLM was extracted into `data/raw/`, `flake8 .` and `mypy .` scanned its sources. `data/raw` and `.venv` are excluded in `.flake8` and `pyproject.toml`.
 
