@@ -122,6 +122,7 @@ uv run python -m src answer "tokenization" --k=3
 - uv: https://docs.astral.sh/uv/
 - Introduction to TF-IDF: https://en.wikipedia.org/wiki/Tf%E2%80%93idf
 - Okapi BM25: https://en.wikipedia.org/wiki/Okapi_BM25
+- Understanding TF-IDF and BM25: https://kmwllc.com/index.php/2020/03/20/understanding-tf-idf-and-bm-25/
 
 ### How AI was used
 AI was used to help translate the subject requirements into a repository scaffold, including the initial CLI layout, data-model wiring, documentation structure, and agent working guidelines. AI was also used to check the project against the subject, to diagnose the low code recall by comparing expected and retrieved sources, to implement the BM25 scoring, path tokens and identifier splitting, and to harden the CLI against invalid input. The generated code and docs were then reviewed, adjusted, and validated locally (lint, unit tests and the official moulinette) so the repository remains understandable and easy to extend manually.
