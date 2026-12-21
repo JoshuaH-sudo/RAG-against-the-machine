@@ -209,12 +209,19 @@ def _score_chunk(
 ) -> float:
     """Compute the BM25 score of one chunk for the query terms."""
 
+    # How long this chunk is compared to the average (1.0 = average).
     length_ratio = chunk_length / average_length if average_length > 0 else 1.0
+    # Length penalty: longer chunks get a bigger value, so a lower score.
     normaliser = BM25_K1 * (1.0 - BM25_B + BM25_B * length_ratio)
     score = 0.0
+    # Go through each query word and its weight (rare words weigh more).
     for term, idf in idf_by_term.items():
+        # How many times the word appears in this chunk.
         term_frequency = chunk_counts.get(term, 0)
+        # Word not in the chunk: adds nothing.
         if term_frequency == 0:
             continue
+        # Add the word's score: more repeats help, but less each time.
         score += idf * term_frequency * (BM25_K1 + 1.0) / (term_frequency + normaliser)
+    # Higher score = better match.
     return score
