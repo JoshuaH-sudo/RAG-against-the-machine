@@ -3,16 +3,16 @@
 import unittest
 
 from src.generation import build_context, build_prompt, generate_answer
-from src.models import IndexedChunk, MinimalSource, PersistedIndex
+from src.models import IndexedChunk, MinimalSource, SearchIndex
 
 
 class GenerationTests(unittest.TestCase):
     """Validate context assembly and generation fallbacks."""
 
     def setUp(self) -> None:
-        """Create a small persisted index for generation tests."""
+        """Create a small search index for generation tests."""
 
-        self.index = PersistedIndex(
+        self.index = SearchIndex(
             max_chunk_size=2000,
             chunk_count=1,
             document_frequencies={"api": 1},

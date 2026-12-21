@@ -1,4 +1,4 @@
-"""Module entrypoint for uv run python -m src."""
+"""Lets you run the tool with `uv run python -m src`."""
 
 from .cli import main
 

@@ -43,8 +43,8 @@ make clean
 
 ## System architecture
 The project follows the mandatory pipeline split:
-1. **Indexing** (`src/indexing.py`) reads text-like files from `data/raw/`, chunks them, tokenizes them, and persists a lexical index under `data/processed/`.
-2. **Retrieval** (`src/indexing.py`) loads the persisted index once per command and ranks chunks with BM25.
+1. **Indexing** (`src/indexing.py`) reads text-like files from `data/raw/`, chunks them, tokenizes them, and writes a search index to `data/processed/`.
+2. **Retrieval** (`src/indexing.py`) loads the search index once per command and ranks chunks with BM25.
 3. **Answer generation** (`src/generation.py`) reconstructs retrieved chunks into a bounded prompt and lazily loads `Qwen/Qwen3-0.6B` through Transformers when the answer commands are used. If model dependencies or weights are unavailable, it returns an explicit grounded-generation error instead of inventing an answer.
 4. **Evaluation** (`src/evaluation.py`) computes recall@k with the same same-file plus overlapping-span rule described in the subject.
 5. **CLI orchestration** (`src/cli.py`) exposes all required subject commands through Python Fire.

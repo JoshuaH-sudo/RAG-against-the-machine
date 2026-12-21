@@ -1,4 +1,4 @@
-"""RAG against the machine project skeleton."""
+"""RAG against the machine: search a codebase and answer questions about it."""
 
 __all__ = ["__version__"]
 
