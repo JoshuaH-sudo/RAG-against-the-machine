@@ -19,7 +19,7 @@ from .models import (
     JsonMessage,
     MinimalAnswer,
     MinimalSearchResults,
-    PersistedIndex,
+    SearchIndex,
     RagDataset,
     StudentSearchResults,
     StudentSearchResultsAndAnswer,
@@ -44,7 +44,7 @@ class RagCli:
         raw_directory: str = "data/raw",
         output_directory: str = "data/processed",
     ) -> str:
-        """Index the corpus and persist the lexical search data."""
+        """Build the search index for the files in the raw folder."""
 
         error = _check_int(max_chunk_size, "max_chunk_size", minimum=1, maximum=2000)
         if error:
@@ -56,17 +56,17 @@ class RagCli:
             return _emit_message("error", f"Raw directory not found: {raw_path}")
 
         try:
-            persisted_index = build_index(
+            index = build_index(
                 raw_path, output_path, int(max_chunk_size), repository_root
             )
         except FILE_ERRORS as file_error:
             return _emit_message("error", f"Indexing failed: {file_error}")
         return _emit_message(
             "ok",
-            f"Indexed {persisted_index.chunk_count} chunks into {output_path.as_posix()}",
+            f"Indexed {index.chunk_count} chunks into {output_path.as_posix()}",
             {
                 "max_chunk_size": max_chunk_size,
-                "chunk_count": persisted_index.chunk_count,
+                "chunk_count": index.chunk_count,
             },
         )
 
@@ -252,8 +252,8 @@ def _resolve(path_value: Any) -> Path:
     return Path.cwd() / _as_text(path_value)
 
 
-def _load_index_or_none(index_directory: Any) -> PersistedIndex | None:
-    """Load the persisted index once, or return None if it is unusable."""
+def _load_index_or_none(index_directory: Any) -> SearchIndex | None:
+    """Load the search index once, or return None if it is missing or broken."""
 
     try:
         return load_index(_resolve(index_directory))
@@ -274,7 +274,7 @@ def _missing_index_message(index_directory: Any) -> str:
 def _search_question(
     question: UnansweredQuestion,
     k: int,
-    index: PersistedIndex,
+    index: SearchIndex,
 ) -> MinimalSearchResults:
     """Run one search against an already loaded index."""
 

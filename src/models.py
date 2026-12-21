@@ -1,4 +1,4 @@
-"""Pydantic models for the RAG pipeline."""
+"""Data shapes used across the RAG pipeline."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class MinimalSource(BaseModel):
-    """Represents one retrieved source span."""
+    """A stretch of text in one file, given by its start and end character."""
 
     file_path: str
     first_character_index: int = Field(ge=0)
@@ -17,7 +17,7 @@ class MinimalSource(BaseModel):
 
     @model_validator(mode="after")
     def validate_span(self) -> "MinimalSource":
-        """Ensure source offsets describe a forward character span."""
+        """Make sure the span doesn't end before it starts."""
 
         if self.last_character_index < self.first_character_index:
             raise ValueError("last_character_index must not precede first_character_index")
@@ -25,27 +25,27 @@ class MinimalSource(BaseModel):
 
 
 class UnansweredQuestion(BaseModel):
-    """Represents a question without an answer."""
+    """A question that has no answer yet."""
 
     question_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     question: str
 
 
 class AnsweredQuestion(UnansweredQuestion):
-    """Represents a question with sources and an answer."""
+    """A question with its correct answer and the sources it comes from."""
 
     sources: list[MinimalSource]
     answer: str
 
 
 class RagDataset(BaseModel):
-    """Represents a dataset of RAG questions."""
+    """A set of questions, with or without answers."""
 
     rag_questions: list[AnsweredQuestion | UnansweredQuestion]
 
 
 class MinimalSearchResults(BaseModel):
-    """Represents search results for one question."""
+    """The sources found for one question."""
 
     question_id: str
     question: str
@@ -53,27 +53,27 @@ class MinimalSearchResults(BaseModel):
 
 
 class MinimalAnswer(MinimalSearchResults):
-    """Represents a search result paired with an answer."""
+    """The sources found for one question, plus the answer given."""
 
     answer: str
 
 
 class StudentSearchResults(BaseModel):
-    """Represents a batch of search results."""
+    """Search results for many questions, using the top k sources each."""
 
     search_results: list[MinimalSearchResults]
     k: int = Field(ge=0)
 
 
 class StudentSearchResultsAndAnswer(BaseModel):
-    """Represents a batch of answers."""
+    """Answers for many questions, using the top k sources each."""
 
     search_results: list[MinimalAnswer]
     k: int = Field(ge=0)
 
 
 class IndexedChunk(BaseModel):
-    """Represents one indexed chunk stored on disk."""
+    """One piece of a file saved in the index, with its word counts."""
 
     file_path: str
     first_character_index: int
@@ -83,8 +83,8 @@ class IndexedChunk(BaseModel):
     token_total: int = Field(default=0, ge=0)
 
 
-class PersistedIndex(BaseModel):
-    """Represents the persisted lexical index."""
+class SearchIndex(BaseModel):
+    """Everything needed to search the files: the chunks and their word stats."""
 
     max_chunk_size: int = Field(gt=0)
     chunk_count: int = Field(ge=0)
@@ -94,7 +94,7 @@ class PersistedIndex(BaseModel):
 
 
 class JsonMessage(BaseModel):
-    """Represents a CLI status payload."""
+    """A status message printed by the command line tool."""
 
     status: str
     message: str

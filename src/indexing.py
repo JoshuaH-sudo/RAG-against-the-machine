@@ -11,7 +11,7 @@ from tqdm import tqdm
 
 from .chunking import chunk_content
 from .io_utils import ensure_directory
-from .models import IndexedChunk, MinimalSource, PersistedIndex
+from .models import IndexedChunk, MinimalSource, SearchIndex
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Splits identifiers on underscores and lower-to-upper camelCase boundaries.
@@ -38,8 +38,8 @@ def build_index(
     output_directory: Path,
     max_chunk_size: int,
     repository_root: Path,
-) -> PersistedIndex:
-    """Build and persist a lexical index for supported files.
+) -> SearchIndex:
+    """Split the supported files into chunks and build a search index from them.
 
     Each chunk stores its own token counts plus the tokens of its file path,
     because questions often name the module (e.g. "fused batched MoE") rather
@@ -98,7 +98,7 @@ def build_index(
 
     # Total words across all chunks, used for the average chunk length.
     total_tokens = sum(chunk.token_total for chunk in indexed_chunks)
-    persisted_index = PersistedIndex(
+    index = SearchIndex(
         max_chunk_size=max_chunk_size,
         chunk_count=len(indexed_chunks),
         average_chunk_length=total_tokens / max(len(indexed_chunks), 1),
@@ -107,18 +107,18 @@ def build_index(
     )
     # Save the index to disk as JSON.
     index_path = output_directory / "index.json"
-    index_path.write_text(persisted_index.model_dump_json(), encoding="utf-8")
-    return persisted_index
+    index_path.write_text(index.model_dump_json(), encoding="utf-8")
+    return index
 
 
-def load_index(index_directory: Path) -> PersistedIndex:
-    """Load a persisted lexical index from disk."""
+def load_index(index_directory: Path) -> SearchIndex:
+    """Load the search index that build_index wrote."""
 
     index_path = index_directory / "index.json"
-    return PersistedIndex.model_validate_json(index_path.read_text(encoding="utf-8"))
+    return SearchIndex.model_validate_json(index_path.read_text(encoding="utf-8"))
 
 
-def search_index(index: PersistedIndex, query: str, k: int) -> list[MinimalSource]:
+def search_index(index: SearchIndex, query: str, k: int) -> list[MinimalSource]:
     """Return the top-k chunks ranked by their BM25 score for the query."""
 
     if not query.strip() or k <= 0:
@@ -190,7 +190,7 @@ def _path_tokens(path: Path, raw_directory: Path) -> list[str]:
     return _tokenize(relative.replace("/", " ").replace(".", " "))
 
 
-def _average_length(index: PersistedIndex) -> float:
+def _average_length(index: SearchIndex) -> float:
     """Compute the mean chunk length for indexes saved without it."""
 
     if not index.chunks:

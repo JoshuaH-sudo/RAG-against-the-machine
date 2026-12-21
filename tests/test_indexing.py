@@ -5,14 +5,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from src.indexing import _tokenize, build_index, search_index
-from src.models import IndexedChunk, PersistedIndex
+from src.models import IndexedChunk, SearchIndex
 
 
 class IndexingTests(unittest.TestCase):
     """Validate the BM25 lexical retriever."""
 
-    def test_build_index_persists_bounded_chunks_and_statistics(self) -> None:
-        """Indexing should persist exact paths, offsets, tokens, and frequencies."""
+    def test_build_index_keeps_chunks_small_and_counts_words(self) -> None:
+        """Indexing should record each chunk's file, position, and word counts."""
 
         with TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -28,25 +28,25 @@ class IndexingTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            persisted_index = build_index(
+            index = build_index(
                 raw_directory,
                 output_directory,
                 max_chunk_size=30,
                 repository_root=root,
             )
 
-            self.assertEqual(persisted_index.chunk_count, len(persisted_index.chunks))
+            self.assertEqual(index.chunk_count, len(index.chunks))
             self.assertTrue((output_directory / "index.json").exists())
-            self.assertIn("api", persisted_index.document_frequencies)
+            self.assertIn("api", index.document_frequencies)
             self.assertTrue(
                 all(
                     len(chunk.text) <= 30
                     and chunk.last_character_index - chunk.first_character_index <= 30
-                    for chunk in persisted_index.chunks
+                    for chunk in index.chunks
                 )
             )
             self.assertEqual(
-                {chunk.file_path for chunk in persisted_index.chunks},
+                {chunk.file_path for chunk in index.chunks},
                 {"data/raw/guide.md", "data/raw/module.py"},
             )
 
@@ -61,7 +61,7 @@ class IndexingTests(unittest.TestCase):
     def test_bm25_ranks_matching_chunk_first(self) -> None:
         """A distinctive query term should rank its matching chunk first."""
 
-        index = PersistedIndex(
+        index = SearchIndex(
             max_chunk_size=2000,
             chunk_count=2,
             document_frequencies={"api": 2, "authentication": 1, "database": 1},
@@ -90,7 +90,7 @@ class IndexingTests(unittest.TestCase):
     def test_empty_or_unknown_query_returns_no_results(self) -> None:
         """Queries without indexed terms should not return arbitrary chunks."""
 
-        index = PersistedIndex(
+        index = SearchIndex(
             max_chunk_size=2000,
             chunk_count=1,
             document_frequencies={"api": 1},
@@ -111,7 +111,7 @@ class IndexingTests(unittest.TestCase):
     def test_retrieval_limits_results_and_breaks_ties_by_source_location(self) -> None:
         """Retrieval should return at most k results in a stable order."""
 
-        index = PersistedIndex(
+        index = SearchIndex(
             max_chunk_size=2000,
             chunk_count=3,
             document_frequencies={"api": 3},

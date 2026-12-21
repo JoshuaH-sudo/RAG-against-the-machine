@@ -5,14 +5,14 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
-from .models import MinimalSource, PersistedIndex
+from .models import MinimalSource, SearchIndex
 
 MODEL_NAME = "Qwen/Qwen3-0.6B"
 MAX_CONTEXT_CHARACTERS = 12000
 
 
 def build_context(
-    index: PersistedIndex,
+    index: SearchIndex,
     sources: list[MinimalSource],
     max_characters: int = MAX_CONTEXT_CHARACTERS,
 ) -> str:
@@ -63,7 +63,7 @@ def build_prompt(question: str, context: str) -> str:
 def generate_answer(
     question: str,
     sources: list[MinimalSource],
-    index: PersistedIndex | None,
+    index: SearchIndex | None,
     model_name: str = MODEL_NAME,
 ) -> str:
     """Generate a grounded answer from retrieved chunks using Qwen."""
@@ -121,7 +121,7 @@ def _load_model(model_name: str) -> tuple[Any, Any, Any]:
 
 
 def build_placeholder_answer(question: str, sources: list[MinimalSource]) -> str:
-    """Return a compatibility fallback for callers without a persisted index."""
+    """Return a compatibility fallback for callers without a search index."""
 
     if not question.strip():
         return "Empty questions cannot be answered."

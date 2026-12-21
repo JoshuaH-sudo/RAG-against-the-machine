@@ -10,7 +10,7 @@ from src.models import (
     MinimalAnswer,
     MinimalSearchResults,
     MinimalSource,
-    PersistedIndex,
+    SearchIndex,
     RagDataset,
     StudentSearchResults,
     StudentSearchResultsAndAnswer,
@@ -68,10 +68,10 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(restored_search, student_results)
         self.assertEqual(restored_answer, answer_results)
 
-    def test_persisted_index_validates_indexed_chunks(self) -> None:
-        """Persisted index models should contain chunk and token metadata."""
+    def test_search_index_validates_indexed_chunks(self) -> None:
+        """A search index should hold its chunks and their word counts."""
 
-        index = PersistedIndex(
+        index = SearchIndex(
             max_chunk_size=2000,
             chunk_count=1,
             document_frequencies={"api": 1},
@@ -96,7 +96,7 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             StudentSearchResults(search_results=[], k=-1)
         with self.assertRaises(ValidationError):
-            PersistedIndex(
+            SearchIndex(
                 max_chunk_size=0,
                 chunk_count=0,
                 document_frequencies={},
