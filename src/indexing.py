@@ -227,11 +227,9 @@ def _idf(document_frequency: int, total_chunks: int) -> float:
     Never goes below 0, even for words found in every chunk.
     """
 
-    # The standard BM25 IDF (inverse document frequency: rarer words score
-    # higher), as used by the Lucene search library. The 0.5s are smoothing:
-    # they stop a division by zero or a log of zero for words in no chunk or
-    # every chunk. The 1.0 + keeps the result above 0 for words in over half
-    # the chunks.
+    # Standard BM25 formula: rare words score high, common words score low.
+    # The + 0.5 parts avoid dividing by zero.
+    # The 1.0 + part stops the score from going negative.
     return math.log(
         1.0 + (total_chunks - document_frequency + 0.5) / (document_frequency + 0.5)
     )
