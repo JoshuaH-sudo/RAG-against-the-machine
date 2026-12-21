@@ -5,6 +5,9 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
 from .models import MinimalSource, SearchIndex
 
 # The model used to write answers.
@@ -92,7 +95,7 @@ def generate_answer(
 
     prompt = build_prompt(question, context)
     try:
-        tokenizer, model, torch = _load_model(model_name)
+        tokenizer, model = _load_model(model_name)
         # Put the prompt in the chat format the model expects, with
         # Qwen's "thinking" turned off so it answers straight away.
         messages = [
@@ -116,27 +119,20 @@ def generate_answer(
         generated_tokens = outputs[0][inputs["input_ids"].shape[-1] :]
         answer = tokenizer.decode(generated_tokens, skip_special_tokens=True).strip()
         return answer or "The model did not generate an answer from the retrieved context."
-    # Model or its libraries missing, or the model failed: explain why.
-    except (ImportError, OSError, RuntimeError, ValueError) as error:
+    # Model couldn't be downloaded or loaded, or it failed: explain why.
+    except (OSError, RuntimeError, ValueError) as error:
         return (
-            "The local Qwen generator is unavailable. Install the model dependencies "
-            f"and ensure {model_name} can be loaded. Retrieved context was found "
+            f"The local Qwen generator is unavailable. Ensure {model_name} can be "
+            "loaded. Retrieved context was found "
             f"but generation failed: {error}"
         )
 
 
 @lru_cache(maxsize=2)
-def _load_model(model_name: str) -> tuple[Any, Any, Any]:
-    """Load the model the first time it's needed, then reuse it.
-
-    torch and transformers are imported here, not at the top of the file,
-    because they're slow to load and only answering needs them.
-    """
-
-    import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+def _load_model(model_name: str) -> tuple[Any, Any]:
+    """Load the model the first time it's needed, then reuse it."""
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     model = AutoModelForCausalLM.from_pretrained(model_name)
     model.eval()
-    return tokenizer, model, torch
+    return tokenizer, model
