@@ -66,8 +66,11 @@ def _chunk_python(content: str, max_chunk_size: int) -> list[TextChunk]:
 def _chunk_text(content: str, max_chunk_size: int) -> list[TextChunk]:
     """Split text at blank lines or headings where possible."""
 
-    # Good places to split, best first: a blank line, then a heading.
-    separators = ["\n\n", "\n#", "\n##", "\n###"]
+    # Good places to split, best first: after a blank line, then before a
+    # heading. The number is where to cut, counted from the start of the match:
+    # a heading is cut right after the newline so the whole "## Title" moves
+    # to the next piece. "\n#" covers every heading level.
+    separators = [("\n\n", 2), ("\n#", 1)]
     chunks: list[TextChunk] = []
     start = 0
 
@@ -78,10 +81,10 @@ def _chunk_text(content: str, max_chunk_size: int) -> list[TextChunk]:
         # Not at the end yet: end the piece at the last good split point
         # before the limit, if there is one.
         if stop < len(content):
-            for separator in separators:
+            for separator, cut in separators:
                 candidate = content.rfind(separator, start, stop)
                 if candidate > start:
-                    boundary = candidate + len(separator)
+                    boundary = candidate + cut
                     break
         # No good split point found: just cut at the limit.
         if boundary <= start:
