@@ -31,7 +31,9 @@ TEXT_SUFFIXES = {
 }
 # How many extra times each word from the file path is counted in a chunk.
 PATH_TOKEN_WEIGHT = 2
-# The usual BM25 settings. K1: how quickly repeats of a word stop helping.
+# BM25 ("Best Matching 25", a standard formula for ranking text against a
+# search) is how chunks are scored. These are its usual settings.
+# K1: how quickly repeats of a word stop helping.
 # B: how much longer chunks are held back (0 = not at all, 1 = fully).
 BM25_K1 = 1.2
 BM25_B = 0.75
@@ -225,6 +227,11 @@ def _idf(document_frequency: int, total_chunks: int) -> float:
     Never goes below 0, even for words found in every chunk.
     """
 
+    # The standard BM25 IDF (inverse document frequency: rarer words score
+    # higher), as used by the Lucene search library. The 0.5s are smoothing:
+    # they stop a division by zero or a log of zero for words in no chunk or
+    # every chunk. The 1.0 + keeps the result above 0 for words in over half
+    # the chunks.
     return math.log(
         1.0 + (total_chunks - document_frequency + 0.5) / (document_frequency + 0.5)
     )
