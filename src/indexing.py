@@ -156,8 +156,8 @@ def search_index(index: PersistedIndex, query: str, k: int) -> list[MinimalSourc
 def _tokenize(text: str) -> list[str]:
     """Tokenize text into lowercase identifiers plus their sub-words.
 
-    ``fused_batched_moe`` yields ``fused_batched_moe``, ``fused``, ``batched``
-    and ``moe``; ``AutoTokenizer`` yields ``autotokenizer``, ``auto`` and
+    ``set_api_key`` yields ``set_api_key``, ``set``, ``api`` and ``key``;
+    ``AutoTokenizer`` yields ``autotokenizer``, ``auto`` and
     ``tokenizer``. Keeping the whole identifier preserves exact matches,
     while the parts let paraphrased questions match too.
     """

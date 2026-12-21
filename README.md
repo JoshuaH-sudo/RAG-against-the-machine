@@ -59,7 +59,7 @@ All chunks are capped by `--max_chunk_size`, matching the subject’s 2000-chara
 ## Retrieval method
 Retrieval is lexical and uses **BM25** (`k1 = 1.2`, `b = 0.75`):
 
-- **Tokenization**: identifiers and words are lowercased. Each `snake_case` or `CamelCase` identifier is kept whole *and* split into its parts, so `fused_batched_moe` yields `fused_batched_moe`, `fused`, `batched` and `moe`, and `AutoTokenizer` yields `autotokenizer`, `auto` and `tokenizer`. The whole identifier preserves exact matches; the parts let paraphrased questions match.
+- **Tokenization**: identifiers and words are lowercased. Each `snake_case` or `CamelCase` identifier is kept whole *and* split into its parts, so `set_api_key` yields `set_api_key`, `set`, `api` and `key`, and `AutoTokenizer` yields `autotokenizer`, `auto` and `tokenizer`. The whole identifier preserves exact matches; the parts let paraphrased questions match.
 - **File path tokens**: the words of each file's path (relative to `data/raw/`) are added to every chunk of that file, counted twice. Code questions often name the module ("the fused batched MoE layer") rather than words that appear in the chunk body.
 - **Scoring**: for each query term, BM25 multiplies the term's inverse document frequency by a saturated term frequency normalised by chunk length. Chunk lengths and the average chunk length are stored in the index, so a query only scans the precomputed counts.
 - **Ranking**: chunks are sorted by score, ties broken by file path then start offset, and the top `k` are returned as `MinimalSource` spans of at most 2000 characters.
