@@ -62,22 +62,28 @@ def build_index(
     )
 
     for path in tqdm(files, desc="Indexing", unit="file"):
+        # Read the file; skip it if it can't be opened or isn't UTF-8 text.
         try:
             content = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        # Path relative to the repo root; use the full path if it's outside.
         try:
             relative_path = path.relative_to(repository_root).as_posix()
         except ValueError:
             relative_path = path.as_posix()
+        # Words from the file path, added to every chunk of this file.
         path_tokens = _path_tokens(path, raw_directory)
         for chunk in chunk_content(content, path.suffix.lower(), max_chunk_size):
+            # Chunk has no words (blank or symbols only): skip it.
             body_tokens = _tokenize(chunk.text)
             if not body_tokens:
                 continue
+            # How many times each word appears, plus the boosted path words.
             token_counts = Counter(body_tokens)
             for token in path_tokens:
                 token_counts[token] += PATH_TOKEN_WEIGHT
+            # Count each word once per chunk, for how rare it is overall.
             document_frequencies.update(token_counts.keys())
             indexed_chunks.append(
                 IndexedChunk(
@@ -90,6 +96,7 @@ def build_index(
                 )
             )
 
+    # Total words across all chunks, used for the average chunk length.
     total_tokens = sum(chunk.token_total for chunk in indexed_chunks)
     persisted_index = PersistedIndex(
         max_chunk_size=max_chunk_size,
@@ -98,6 +105,7 @@ def build_index(
         document_frequencies=dict(document_frequencies),
         chunks=indexed_chunks,
     )
+    # Save the index to disk as JSON.
     index_path = output_directory / "index.json"
     index_path.write_text(persisted_index.model_dump_json(), encoding="utf-8")
     return persisted_index
