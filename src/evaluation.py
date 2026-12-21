@@ -1,4 +1,4 @@
-"""Evaluation helpers for recall@k."""
+"""Score search results by how many of the right sources they found."""
 
 from __future__ import annotations
 
@@ -10,7 +10,12 @@ def compute_recall_at_k(
     answered_questions: list[AnsweredQuestion],
     k: int,
 ) -> float:
-    """Compute recall@k using file match plus span overlap."""
+    """Work out recall@k: on average, what share of each question's correct
+    sources show up in its top k results.
+
+    A result counts as finding a source if it's in the same file and overlaps
+    the source's text by at least 5%.
+    """
 
     # Nothing to check: score is 0.
     if k <= 0 or not answered_questions:
@@ -47,7 +52,7 @@ def _has_matching_source(
     expected_source: MinimalSource,
     retrieved_sources: list[MinimalSource],
 ) -> bool:
-    """Check whether one retrieved source overlaps the expected source enough."""
+    """Check if any of the results overlaps the expected source enough to count."""
 
     # Check each retrieved source in turn.
     for source in retrieved_sources:
@@ -62,7 +67,7 @@ def _has_matching_source(
 
 
 def _intersection_over_union(left: MinimalSource, right: MinimalSource) -> float:
-    """Compute one-dimensional intersection over union."""
+    """How much two text spans overlap, from 0 (not at all) to 1 (the same span)."""
 
     # The overlap starts at the later start and ends at the earlier end.
     intersection_start = max(left.first_character_index, right.first_character_index)

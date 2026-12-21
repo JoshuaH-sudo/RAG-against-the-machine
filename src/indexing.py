@@ -1,4 +1,4 @@
-"""Index building and BM25 lexical retrieval helpers."""
+"""Build the search index and find the chunks that best match a question."""
 
 from __future__ import annotations
 
@@ -13,9 +13,12 @@ from .chunking import chunk_content
 from .io_utils import ensure_directory
 from .models import IndexedChunk, MinimalSource, SearchIndex
 
+# A word: a letter or _ followed by letters, digits or _ (like a Python name).
 TOKEN_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# Splits identifiers on underscores and lower-to-upper camelCase boundaries.
+# Where to split a name into parts: at _ and where a capital follows a
+# lowercase letter or digit (set_api_key -> set, api, key).
 SUBWORD_SPLIT_PATTERN = re.compile(r"_|(?<=[a-z0-9])(?=[A-Z])")
+# The file types that get indexed; everything else is skipped.
 TEXT_SUFFIXES = {
     ".py",
     ".md",
@@ -26,9 +29,10 @@ TEXT_SUFFIXES = {
     ".yaml",
     ".yml",
 }
-# How many times the file path tokens are added to each chunk's counts.
+# How many extra times each word from the file path is counted in a chunk.
 PATH_TOKEN_WEIGHT = 2
-# Standard BM25 parameters: term-frequency saturation and length normalisation.
+# The usual BM25 settings. K1: how quickly repeats of a word stop helping.
+# B: how much longer chunks are held back (0 = not at all, 1 = fully).
 BM25_K1 = 1.2
 BM25_B = 0.75
 
@@ -41,17 +45,20 @@ def build_index(
 ) -> SearchIndex:
     """Split the supported files into chunks and build a search index from them.
 
-    Each chunk stores its own token counts plus the tokens of its file path,
-    because questions often name the module (e.g. "fused batched MoE") rather
-    than words that appear in the chunk body.
+    Each chunk also counts the words in its file path, because questions
+    often name the module (e.g. "fused batched MoE") rather than words that
+    appear in the chunk itself.
     """
 
+    # A size of 0 or less would never finish splitting.
     if max_chunk_size <= 0:
         raise ValueError("max_chunk_size must be greater than zero")
     ensure_directory(output_directory)
     indexed_chunks: list[IndexedChunk] = []
     document_frequencies: Counter[str] = Counter()
 
+    # Every supported file under the raw folder, in a fixed order so the
+    # index comes out the same each time.
     files = sorted(
         (
             path
@@ -105,7 +112,7 @@ def build_index(
         document_frequencies=dict(document_frequencies),
         chunks=indexed_chunks,
     )
-    # Save the index to disk as JSON.
+    # Write the index to index.json so searches can reuse it.
     index_path = output_directory / "index.json"
     index_path.write_text(index.model_dump_json(), encoding="utf-8")
     return index
@@ -119,22 +126,26 @@ def load_index(index_directory: Path) -> SearchIndex:
 
 
 def search_index(index: SearchIndex, query: str, k: int) -> list[MinimalSource]:
-    """Return the top-k chunks ranked by their BM25 score for the query."""
+    """Find the k chunks that best match the question, best first."""
 
+    # Blank question or k of 0: nothing to look for.
     if not query.strip() or k <= 0:
         return []
+    # The question's words, each counted once. No words: nothing to match.
     query_terms = set(_tokenize(query))
     if not query_terms:
         return []
 
     total_chunks = max(index.chunk_count, len(index.chunks), 1)
     average_length = index.average_chunk_length or _average_length(index)
+    # How much each question word is worth: rare words are worth more.
     idf_by_term = {
         term: _idf(index.document_frequencies.get(term, 0), total_chunks)
         for term in query_terms
     }
     scored_sources: list[tuple[float, MinimalSource]] = []
 
+    # Score every chunk, keeping only those that share a word with the question.
     for chunk in index.chunks:
         chunk_length = chunk.token_total or sum(chunk.token_counts.values())
         score = _score_chunk(chunk.token_counts, chunk_length, average_length, idf_by_term)
@@ -151,6 +162,8 @@ def search_index(index: SearchIndex, query: str, k: int) -> list[MinimalSource]:
             )
         )
 
+    # Best score first. Ties go to the earlier file, then the earlier position,
+    # so the same question always gives the same order.
     scored_sources.sort(
         key=lambda item: (
             -item[0],
@@ -162,18 +175,20 @@ def search_index(index: SearchIndex, query: str, k: int) -> list[MinimalSource]:
 
 
 def _tokenize(text: str) -> list[str]:
-    """Tokenize text into lowercase identifiers plus their sub-words.
+    """Break text into lowercase words, plus the parts of longer names.
 
-    ``set_api_key`` yields ``set_api_key``, ``set``, ``api`` and ``key``;
-    ``AutoTokenizer`` yields ``autotokenizer``, ``auto`` and
-    ``tokenizer``. Keeping the whole identifier preserves exact matches,
-    while the parts let paraphrased questions match too.
+    ``set_api_key`` gives ``set_api_key``, ``set``, ``api`` and ``key``;
+    ``AutoTokenizer`` gives ``autotokenizer``, ``auto`` and ``tokenizer``.
+    Keeping the whole name lets exact names match, and the parts let
+    questions that word things differently match too.
     """
 
     tokens: list[str] = []
     for match in TOKEN_PATTERN.finditer(text):
+        # Keep the whole word...
         word = match.group(0)
         tokens.append(word.lower())
+        # ...and its parts too, if it splits into more than one.
         parts = [part for part in SUBWORD_SPLIT_PATTERN.split(word) if part]
         if len(parts) > 1:
             tokens.extend(part.lower() for part in parts)
@@ -181,18 +196,21 @@ def _tokenize(text: str) -> list[str]:
 
 
 def _path_tokens(path: Path, raw_directory: Path) -> list[str]:
-    """Tokenize a file path relative to the raw corpus directory."""
+    """Get the words in a file's path, starting from the raw folder."""
 
+    # Use the path inside the raw folder; use the full path if it's outside.
     try:
         relative = path.relative_to(raw_directory).as_posix()
     except ValueError:
         relative = path.as_posix()
+    # Treat / and . as spaces so folder names and the extension become words.
     return _tokenize(relative.replace("/", " ").replace(".", " "))
 
 
 def _average_length(index: SearchIndex) -> float:
-    """Compute the mean chunk length for indexes saved without it."""
+    """Work out the average chunk length, for older indexes that don't store it."""
 
+    # No chunks: use 1 so nothing divides by 0.
     if not index.chunks:
         return 1.0
     total = sum(
@@ -202,7 +220,10 @@ def _average_length(index: SearchIndex) -> float:
 
 
 def _idf(document_frequency: int, total_chunks: int) -> float:
-    """Compute the BM25 inverse document frequency (always positive)."""
+    """How much a word is worth: the fewer chunks it's in, the more it's worth.
+
+    Never goes below 0, even for words found in every chunk.
+    """
 
     return math.log(
         1.0 + (total_chunks - document_frequency + 0.5) / (document_frequency + 0.5)
@@ -215,7 +236,7 @@ def _score_chunk(
     average_length: float,
     idf_by_term: dict[str, float],
 ) -> float:
-    """Compute the BM25 score of one chunk for the query terms."""
+    """Score how well one chunk matches the question's words (BM25)."""
 
     # How long this chunk is compared to the average (1.0 = average).
     length_ratio = chunk_length / average_length if average_length > 0 else 1.0

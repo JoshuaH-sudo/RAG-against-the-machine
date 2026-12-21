@@ -1,4 +1,4 @@
-"""Python Fire command-line interface for the RAG pipeline."""
+"""The command line tool: index, search, answer and evaluate."""
 
 from __future__ import annotations
 
@@ -26,17 +26,19 @@ from .models import (
     UnansweredQuestion,
 )
 
-# Fire turns command-line values into Python objects, so a value may be a str,
-# bool, float, list... whatever the signature says. Every command therefore
-# validates its numeric options and converts text/path options with str().
-# Reading or writing files can fail with OSError (missing file, directory
-# instead of file, permission denied) or ValueError (malformed JSON, pydantic
-# ValidationError, bad encoding); both are reported instead of raised.
+# Fire guesses each command line value's type from how it looks, not from
+# the type hints, so "5" arrives as an int but "5.0" as a float and "abc" as
+# text. That's why every command checks its numbers and turns text and path
+# options into strings itself.
+# Reading or writing files can fail with OSError (file missing, a folder
+# instead of a file, no permission) or ValueError (broken JSON, data in the
+# wrong shape, bad encoding). Both are shown as an error message instead of
+# a crash.
 FILE_ERRORS = (OSError, ValueError)
 
 
 class RagCli:
-    """Command line interface for the RAG pipeline."""
+    """The commands you can run, one method per command."""
 
     def index(
         self,
@@ -49,6 +51,7 @@ class RagCli:
         error = _check_int(max_chunk_size, "max_chunk_size", minimum=1, maximum=2000)
         if error:
             return _emit_message("error", error)
+        # File paths in the index are stored relative to where you run this.
         repository_root = Path.cwd()
         raw_path = _resolve(raw_directory)
         output_path = _resolve(output_directory)
@@ -76,7 +79,7 @@ class RagCli:
         k: int = 5,
         index_directory: str = "data/processed",
     ) -> str:
-        """Search the index for a single query."""
+        """Find the k chunks that best match one question and print them."""
 
         error = _check_int(k, "k", minimum=0)
         if error:
@@ -95,7 +98,7 @@ class RagCli:
         save_directory: str,
         index_directory: str = "data/processed",
     ) -> str:
-        """Search an entire dataset and save StudentSearchResults JSON."""
+        """Search every question in a dataset and save the results as JSON."""
 
         error = _check_int(k, "k", minimum=0)
         if error:
@@ -108,11 +111,13 @@ class RagCli:
         if index is None:
             return _missing_index_message(index_directory)
 
+        # Search with only the question, so the known answer can't help.
         search_results = [
             _search_question(_to_unanswered_question(item), int(k), index)
             for item in tqdm(dataset.rag_questions, desc="Searching", unit="question")
         ]
 
+        # Save under the same file name as the dataset.
         student_results = StudentSearchResults(search_results=search_results, k=int(k))
         destination = _resolve(save_directory) / Path(str(dataset_path)).name
         try:
@@ -131,7 +136,7 @@ class RagCli:
         k: int = 5,
         index_directory: str = "data/processed",
     ) -> str:
-        """Answer a single query using retrieved context."""
+        """Search for one question, then have the model answer it from the results."""
 
         error = _check_int(k, "k", minimum=0)
         if error:
@@ -155,7 +160,7 @@ class RagCli:
         save_directory: str,
         index_directory: str = "data/processed",
     ) -> str:
-        """Generate grounded answers from saved search results."""
+        """Answer every question in a saved search results file and save the answers."""
 
         source_path = _resolve(student_search_results_path)
         try:
@@ -174,6 +179,7 @@ class RagCli:
             answer = generate_answer(item.question, item.retrieved_sources, index)
             answers.append(MinimalAnswer(**item.model_dump(), answer=answer))
 
+        # Save under the same file name as the search results.
         result = StudentSearchResultsAndAnswer(search_results=answers, k=payload.k)
         destination = _resolve(save_directory) / source_path.name
         try:
@@ -191,7 +197,7 @@ class RagCli:
         student_search_results_path: str,
         dataset_path: str,
     ) -> str:
-        """Compute recall@k against an answered dataset."""
+        """Score saved search results against a dataset with the correct sources."""
 
         try:
             student_results = StudentSearchResults.model_validate(
@@ -201,6 +207,7 @@ class RagCli:
         except FILE_ERRORS as file_error:
             return _emit_message("error", f"Failed to load evaluation inputs: {file_error}")
 
+        # Only questions with known correct sources can be scored.
         answered_questions = [
             item for item in dataset.rag_questions if isinstance(item, AnsweredQuestion)
         ]
@@ -209,6 +216,7 @@ class RagCli:
                 "error",
                 "The dataset has no answered questions with sources to evaluate against",
             )
+        # Work out recall at 1, 3, 5 and k, rounded to 4 decimal places.
         recall_summary = {
             f"recall@{value}": round(
                 compute_recall_at_k(student_results, answered_questions, value),
@@ -229,8 +237,9 @@ def _check_int(
     minimum: int,
     maximum: int | None = None,
 ) -> str | None:
-    """Return an error message if value is not an integer within bounds."""
+    """Return an error message if value isn't a whole number in range, else None."""
 
+    # True and False count as ints in Python, so rule them out first.
     if isinstance(value, bool) or not isinstance(value, int):
         return f"{name} must be an integer, got {value!r}"
     if value < minimum:
@@ -241,13 +250,13 @@ def _check_int(
 
 
 def _as_text(value: Any) -> str:
-    """Convert a Fire-parsed value (which may not be a str) into text."""
+    """Turn a command line value into text, since Fire may not give a string."""
 
     return "" if value is None else str(value)
 
 
 def _resolve(path_value: Any) -> Path:
-    """Resolve a CLI path argument against the current working directory."""
+    """Turn a command line path into a full path, starting from where you ran it."""
 
     return Path.cwd() / _as_text(path_value)
 
@@ -262,7 +271,7 @@ def _load_index_or_none(index_directory: Any) -> SearchIndex | None:
 
 
 def _missing_index_message(index_directory: Any) -> str:
-    """Explain that the index is missing or unreadable."""
+    """The error shown when there's no index, with how to build one."""
 
     return _emit_message(
         "error",
@@ -276,7 +285,7 @@ def _search_question(
     k: int,
     index: SearchIndex,
 ) -> MinimalSearchResults:
-    """Run one search against an already loaded index."""
+    """Search for one question using an index that's already loaded."""
 
     return MinimalSearchResults(
         question_id=question.question_id,
@@ -288,7 +297,7 @@ def _search_question(
 def _to_unanswered_question(
     question: AnsweredQuestion | UnansweredQuestion,
 ) -> UnansweredQuestion:
-    """Drop the answer and sources so retrieval only sees the question."""
+    """Keep only the question and its id, dropping the answer and sources."""
 
     return UnansweredQuestion(
         question_id=question.question_id,
@@ -301,28 +310,29 @@ def _emit_message(
     message: str,
     details: dict[str, Any] | None = None,
 ) -> str:
-    """Serialize a status message as JSON."""
+    """Turn a status and message into the JSON the tool prints."""
 
     payload = JsonMessage(status=status, message=message, details=details or {})
     return payload.model_dump_json(indent=2)
 
 
 def _metric_points(k: int) -> list[int]:
-    """Return the recall@k values to report."""
+    """Pick which k values to report recall for: 1, 3, 5 and k itself."""
 
     candidates = [1, 3, 5, k]
     return sorted({value for value in candidates if value > 0})
 
 
 def main() -> None:
-    """Run the Fire CLI, turning any unexpected error into a clean message."""
+    """Run the tool, showing a short error message instead of a crash."""
 
     try:
         Fire(RagCli)
     except KeyboardInterrupt:
         print(_emit_message("error", "Interrupted by user"), file=sys.stderr)
         sys.exit(130)
-    except Exception as error:  # last-resort guard: never show a traceback
+    # Anything else that slipped through: show a message, not a traceback.
+    except Exception as error:
         print(
             _emit_message("error", f"Unexpected error: {type(error).__name__}: {error}"),
             file=sys.stderr,

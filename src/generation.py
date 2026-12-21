@@ -1,4 +1,4 @@
-"""Grounded answer generation using the local Qwen model."""
+"""Answer questions with the local Qwen model, using only the chunks search found."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ from typing import Any
 
 from .models import MinimalSource, SearchIndex
 
+# The model used to write answers.
 MODEL_NAME = "Qwen/Qwen3-0.6B"
+# The most chunk text given to the model, so the prompt doesn't get too long.
 MAX_CONTEXT_CHARACTERS = 12000
 
 
@@ -16,11 +18,13 @@ def build_context(
     sources: list[MinimalSource],
     max_characters: int = MAX_CONTEXT_CHARACTERS,
 ) -> str:
-    """Collect retrieved chunk text in ranked order for the model prompt."""
+    """Join the text of the found chunks, best first, up to max_characters."""
 
+    # No room for any text.
     if max_characters <= 0:
         return ""
 
+    # Look up each chunk's text by its file and start and end position.
     chunks_by_location = {
         (
             chunk.file_path,
@@ -37,9 +41,12 @@ def build_context(
             source.first_character_index,
             source.last_character_index,
         )
+        # Chunk not in the index (it may have been rebuilt since): skip it.
         text = chunks_by_location.get(key)
         if text is None:
             continue
+        # Out of room: stop. Otherwise add as much of the chunk as fits,
+        # labelled with the file it came from.
         remaining = max_characters - characters_used
         if remaining <= 0:
             break
@@ -49,7 +56,7 @@ def build_context(
 
 
 def build_prompt(question: str, context: str) -> str:
-    """Build a prompt that restricts the answer to retrieved source context."""
+    """Write the prompt, telling the model to answer only from the given chunks."""
 
     return (
         "Answer the question using only the source context below. "
@@ -66,13 +73,19 @@ def generate_answer(
     index: SearchIndex | None,
     model_name: str = MODEL_NAME,
 ) -> str:
-    """Generate a grounded answer from retrieved chunks using Qwen."""
+    """Ask Qwen to answer the question from the chunks search found.
 
+    Returns a message saying what went wrong instead of raising, so one bad
+    question doesn't stop a whole dataset run.
+    """
+
+    # Nothing to answer, or nothing to answer from.
     if not question.strip():
         return "Empty questions cannot be answered."
     if index is None:
         return "No index is available to generate a grounded answer."
 
+    # Gather the chunk text; if none of it could be found, don't ask the model.
     context = build_context(index, sources)
     if not context:
         return "No retrieved source context was available for this question."
@@ -80,6 +93,8 @@ def generate_answer(
     prompt = build_prompt(question, context)
     try:
         tokenizer, model, torch = _load_model(model_name)
+        # Put the prompt in the chat format the model expects, with
+        # Qwen's "thinking" turned off so it answers straight away.
         messages = [
             {
                 "role": "system",
@@ -93,12 +108,15 @@ def generate_answer(
             add_generation_prompt=True,
             enable_thinking=False,
         )
+        # Run the model; no_grad skips the extra work only needed for training.
         inputs = tokenizer(formatted_prompt, return_tensors="pt")
         with torch.no_grad():
             outputs = model.generate(**inputs, max_new_tokens=256)
+        # The output starts with the prompt; keep only the new answer text.
         generated_tokens = outputs[0][inputs["input_ids"].shape[-1] :]
         answer = tokenizer.decode(generated_tokens, skip_special_tokens=True).strip()
         return answer or "The model did not generate an answer from the retrieved context."
+    # Model or its libraries missing, or the model failed: explain why.
     except (ImportError, OSError, RuntimeError, ValueError) as error:
         return (
             "The local Qwen generator is unavailable. Install the model dependencies "
@@ -109,7 +127,11 @@ def generate_answer(
 
 @lru_cache(maxsize=2)
 def _load_model(model_name: str) -> tuple[Any, Any, Any]:
-    """Load and cache the tokenizer, model, and torch module lazily."""
+    """Load the model the first time it's needed, then reuse it.
+
+    torch and transformers are imported here, not at the top of the file,
+    because they're slow to load and only answering needs them.
+    """
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -121,7 +143,7 @@ def _load_model(model_name: str) -> tuple[Any, Any, Any]:
 
 
 def build_placeholder_answer(question: str, sources: list[MinimalSource]) -> str:
-    """Return a compatibility fallback for callers without a search index."""
+    """An old stand-in answer from before Qwen was added. Nothing calls it now."""
 
     if not question.strip():
         return "Empty questions cannot be answered."
