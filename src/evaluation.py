@@ -80,9 +80,6 @@ def _intersection_over_union(left: MinimalSource, right: MinimalSource) -> float
     # The combined span runs from the earlier start to the later end.
     union_start = min(left.first_character_index, right.first_character_index)
     union_end = max(left.last_character_index, right.last_character_index)
-    union = union_end - union_start
-    # Empty span: score is 0 (avoids dividing by 0).
-    if union <= 0:
-        return 0.0
-    # Share of the combined span that overlaps (0 to 1).
-    return intersection / union
+    # Share of the combined span that overlaps (0 to 1). The union is never
+    # 0 here, because it is at least as long as the non-zero overlap.
+    return intersection / (union_end - union_start)
